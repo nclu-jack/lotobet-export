@@ -428,11 +428,20 @@ class LotoBetScraper:
     def get_report_list(self) -> List[Dict[str, Any]]:
         """
         Extract list of available reports from the reports page.
+        Only returns the two specific reports we're interested in:
+        - Resumen de Ventas por Ruta de Recolección
+        - Reporte Detallados de Ventas por Dia
         
         Returns:
             List of report dictionaries containing report information
         """
         reports = []
+        
+        # Define the specific reports we want to scrape
+        target_reports = [
+            "Resumen de Ventas por Ruta de Recolección",
+            "Reporte Detallados de Ventas por Dia"
+        ]
         
         try:
             # Wait for reports table/container to load
@@ -444,13 +453,20 @@ class LotoBetScraper:
             )
             
             if report_links:
-                logger.info(f"Found {len(report_links)} report links")
+                logger.info(f"Found {len(report_links)} report links, filtering for target reports")
                 
                 # Extract report information from each link
                 for i, link in enumerate(report_links):
                     try:
+                        report_name = link.text.strip()
+                        
+                        # Only process reports that match our target list
+                        if report_name not in target_reports:
+                            logger.info(f"Skipping report: {report_name}")
+                            continue
+                        
                         report_info = {
-                            'name': link.text.strip(),
+                            'name': report_name,
                             'url': link.get_attribute('href'),
                             'clickable': link.is_displayed() and link.is_enabled(),
                             'element_index': i
@@ -470,9 +486,8 @@ class LotoBetScraper:
                             except Exception:
                                 pass
                         
-                        if report_info['name']:  # Only add reports with names
-                            reports.append(report_info)
-                            logger.info(f"Added report: {report_info['name']}")
+                        reports.append(report_info)
+                        logger.info(f"Added target report: {report_info['name']}")
                             
                     except Exception as e:
                         logger.warning(f"Failed to extract info from report link {i}: {e}")
@@ -497,21 +512,28 @@ class LotoBetScraper:
                             for element in elements:
                                 href = element.get_attribute('href')
                                 if href and ('reporte' in href.lower() or 'reportesvisor' in href.lower()):
+                                    report_name = element.text.strip()
+                                    
+                                    # Only process reports that match our target list
+                                    if report_name not in target_reports:
+                                        logger.info(f"Skipping report (alternative): {report_name}")
+                                        continue
+                                    
                                     report_info = {
-                                        'name': element.text.strip(),
+                                        'name': report_name,
                                         'url': href,
                                         'clickable': element.is_displayed() and element.is_enabled()
                                     }
                                     if report_info['name']:
                                         reports.append(report_info)
-                                        logger.info(f"Added report (alternative): {report_info['name']}")
+                                        logger.info(f"Added target report (alternative): {report_info['name']}")
                             break
                     except Exception:
                         continue
             
             # If still no reports found, save page source for analysis
             if not reports:
-                logger.warning("No reports found - saving page source for analysis")
+                logger.warning("No target reports found - saving page source for analysis")
                 timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
                 filename = f"reports_page_source_{timestamp}.html"
                 try:
@@ -521,7 +543,7 @@ class LotoBetScraper:
                 except Exception as save_error:
                     logger.error(f"Failed to save page source: {save_error}")
             
-            logger.info(f"Found {len(reports)} reports")
+            logger.info(f"Found {len(reports)} target reports: {[r['name'] for r in reports]}")
             return reports
             
         except Exception as e:
@@ -624,8 +646,12 @@ class LotoBetScraper:
                 except Exception:
                     continue
             
-            # Also look for specific date input patterns
+            # Also look for specific date input patterns, including Fecha Desde/Hasta
             xpath_selectors = [
+                "//input[contains(@name, 'desde') or contains(@id, 'desde')]",
+                "//input[contains(@name, 'hasta') or contains(@id, 'hasta')]",
+                "//input[contains(@name, 'Desde') or contains(@id, 'Desde')]",
+                "//input[contains(@name, 'Hasta') or contains(@id, 'Hasta')]",
                 "//input[contains(@name, 'fecha')]",
                 "//input[contains(@name, 'Fecha')]", 
                 "//input[contains(@id, 'fecha')]",
@@ -646,36 +672,31 @@ class LotoBetScraper:
             
             logger.info(f"Found {len(date_fields)} date fields")
             
+            # Use specific date range: 05-10-2025 to 05-10-2025 (DD-MM-YYYY format)
+            target_date = "05-10-2025"
+            target_date_alt = "05/10/2025"  # Alternative format
+            
             # Determine if single date or date range
             text_content = self.driver.find_element(By.TAG_NAME, "body").text.lower()
             has_range = any(keyword in text_content for keyword in [
                 'desde', 'hasta', 'from', 'to', 'between', 'entre'
             ])
             
-            today = datetime.now()
-            yesterday = today - timedelta(days=1)
-            
-            # Format dates for different input types
-            today_str = today.strftime('%Y-%m-%d')  # For HTML5 date inputs
-            yesterday_str = yesterday.strftime('%Y-%m-%d')
-            today_alt = today.strftime('%m/%d/%Y')  # Alternative format
-            yesterday_alt = yesterday.strftime('%m/%d/%Y')
-            
             if has_range and len(date_fields) >= 2:
-                logger.info("Setting date range: yesterday to today")
-                # Set first field to yesterday, second to today
+                logger.info(f"Setting date range: {target_date} to {target_date}")
+                # Set both fields to the same date (2025-10-05)
                 try:
-                    self._set_date_field(date_fields[0], yesterday_str, yesterday_alt)
+                    self._set_date_field(date_fields[0], target_date, target_date_alt)
                     time.sleep(1)
-                    self._set_date_field(date_fields[1], today_str, today_alt)
+                    self._set_date_field(date_fields[1], target_date, target_date_alt)
                     logger.info("Date range set successfully")
                 except Exception as e:
                     logger.error(f"Failed to set date range: {e}")
             else:
-                logger.info("Setting single date: today")
-                # Set single date field to today
+                logger.info(f"Setting single date: {target_date}")
+                # Set single date field to 2025-10-05
                 try:
-                    self._set_date_field(date_fields[0], today_str, today_alt)
+                    self._set_date_field(date_fields[0], target_date, target_date_alt)
                     logger.info("Single date set successfully")
                 except Exception as e:
                     logger.error(f"Failed to set single date: {e}")
@@ -869,66 +890,146 @@ class LotoBetScraper:
         return page_data
     
     def search_for_export_button(self) -> Optional[str]:
-        """Search for export/CSV button and return download URL."""
-        logger.info("Looking for export/CSV button...")
+        """Search for the LotoBet CSV export button and click it to download CSV."""
+        logger.info("Looking for LotoBet CSV export button...")
         
-        export_selectors = [
-            # Spanish
-            "//a[contains(@href, 'csv') or contains(@href, 'CSV')]",
-            "//input[@value='Exportar' or @value='Descargar']",
-            "//button[contains(text(), 'Exportar') or contains(text(), 'Descargar')]",
-            "//a[contains(text(), 'Excel') or contains(text(), 'CSV')]",
-            
-            # English  
-            "//input[@value='Export' or @value='Download' or @value='CSV' or @value='Excel']",
-            "//button[contains(text(), 'Export') or contains(text(), 'Download')]",
-            "//a[contains(text(), 'Export') or contains(text(), 'Download')]",
-            
-            # Pattern matching
-            "//a[contains(@href, 'excel') or contains(@href, 'download')]",
-            "//input[@type='button' and (@value='Excel' or @value='CSV')]"
+        # First, click the export dropdown menu button
+        export_dropdown_clicked = self._click_export_dropdown()
+        if not export_dropdown_clicked:
+            logger.warning("Could not click export dropdown menu")
+            return None
+        
+        # Wait for dropdown to appear
+        time.sleep(2)
+        
+        # Now look for the CSV export option in the dropdown
+        csv_export_clicked = self._click_csv_export_option()
+        if csv_export_clicked:
+            return "csv_downloaded"
+        
+        logger.info("No LotoBet CSV export button found")
+        return None
+    
+    def _click_export_dropdown(self) -> bool:
+        """Click the export dropdown menu button."""
+        logger.info("Looking for export dropdown menu button...")
+        
+        # Look for the export dropdown button
+        export_dropdown_selectors = [
+            "//div[@id='ctl00_ContentPlaceHolder1_rptViewer_ctl09_ctl04_ctl00']",
+            "//div[contains(@id, 'ctl00_ContentPlaceHolder1_rptViewer') and contains(@class, 'HoverButton')]",
+            "//div[@class='HoverButton' and contains(.//span, 'glyphui-save')]",
+            "//table[@title='Export drop down menu']",
+            "//a[@title='Export drop down menu']",
+            "//span[@class='glyphui glyphui-save']/parent::a",
+            "//*[contains(@title, 'Export drop down menu')]"
         ]
         
-        for selector in export_selectors:
+        for selector in export_dropdown_selectors:
             try:
                 elements = self.driver.find_elements(By.XPATH, selector)
+                logger.info(f"Export dropdown selector '{selector}' found {len(elements)} elements")
+                
                 for element in elements:
-                    if element.is_displayed():
-                        element_text = element.text or element.get_attribute('value') or ""
-                        element_href = element.get_attribute('href') or ""
+                    if element.is_displayed() and element.is_enabled():
+                        element_text = element.text or element.get_attribute('title') or ""
+                        logger.info(f"Found export dropdown button: {element_text}")
                         
-                        logger.info(f"Found potential export component: {element_text}")
-                        
-                        # Try clicking the export button
+                        # Click the export dropdown button
                         try:
+                            # Scroll element into view if needed
+                            self.driver.execute_script("arguments[0].scrollIntoView(true);", element)
+                            time.sleep(0.5)
+                            
                             element.click()
-                            time.sleep(2)  # Wait for download to start
+                            logger.info("Successfully clicked export dropdown button")
+                            return True
                             
-                            # Check if a download was triggered
-                            if element_href:
-                                return element_href
-                            else:
-                                # Look for the download link that appeared
-                                downloads = self.driver.find_elements(By.XPATH, "//a[contains(@href, 'csv') or contains(@href, 'xls')]")
-                                if downloads:
-                                    return downloads[0].get_attribute('href')
-                                
-                                # Check if file was downloaded to the downloads directory
-                                download_dir = os.path.abspath("output")
-                                for filename in os.listdir(download_dir):
-                                    if filename.endswith(('.csv', '.xlsx', '.xls')) and os.path.getctime(os.path.join(download_dir, filename)) > time.time() - 10:
-                                        logger.info(f"Found downloaded file: {filename}")
-                                        return filename
-                                
+                        except ElementClickInterceptedException:
+                            # Try JavaScript click if regular click fails
+                            try:
+                                self.driver.execute_script("arguments[0].click();", element)
+                                logger.info("Successfully clicked export dropdown button (JavaScript)")
+                                return True
+                            except Exception as js_e:
+                                logger.warning(f"JavaScript click also failed: {js_e}")
+                                continue
                         except Exception as e:
-                            logger.warning(f"Failed to click export component: {e}")
+                            logger.warning(f"Failed to click export dropdown button: {e}")
                             continue
-                            
-            except Exception:
+                    else:
+                        logger.info(f"Export dropdown element found but not displayed/enabled: {element.text[:30] if element.text else 'No text'}")
+                        
+            except Exception as e:
+                logger.debug(f"Export dropdown selector {selector} failed: {e}")
                 continue
         
-        logger.info("No export button found")
-        return None
+        logger.warning("No export dropdown button found")
+        return False
+    
+    def _click_csv_export_option(self) -> bool:
+        """Click the CSV export option from the dropdown menu."""
+        logger.info("Looking for CSV export option in dropdown...")
+        
+        # Look for the CSV export option
+        csv_export_selectors = [
+            "//a[@class='ActiveLink' and contains(text(), 'CSV (comma delimited)')]",
+            "//a[contains(@onclick, 'exportReport') and contains(@onclick, 'CSV')]",
+            "//a[contains(@title, 'CSV (comma delimited)')]",
+            "//a[contains(@onclick, 'ctl00_ContentPlaceHolder1_rptViewer') and contains(@onclick, 'CSV')]",
+            "//a[contains(@onclick, 'exportReport')]",
+            "//a[@class='ActiveLink' and contains(@onclick, 'CSV')]",
+            "//a[contains(text(), 'CSV')]",
+            "//*[contains(@onclick, 'exportReport')]"
+        ]
+        
+        for selector in csv_export_selectors:
+            try:
+                elements = self.driver.find_elements(By.XPATH, selector)
+                logger.info(f"CSV export selector '{selector}' found {len(elements)} elements")
+                
+                for element in elements:
+                    if element.is_displayed() and element.is_enabled():
+                        element_text = element.text or element.get_attribute('title') or ""
+                        element_onclick = element.get_attribute('onclick') or ""
+                        
+                        logger.info(f"Found CSV export option: {element_text}")
+                        logger.info(f"Button onclick: {element_onclick}")
+                        
+                        # Click the CSV export button
+                        try:
+                            # Scroll element into view if needed
+                            self.driver.execute_script("arguments[0].scrollIntoView(true);", element)
+                            time.sleep(0.5)
+                            
+                            element.click()
+                            logger.info("Successfully clicked CSV export option")
+                            time.sleep(2)  # Wait for download to start
+                            
+                            return True
+                            
+                        except ElementClickInterceptedException:
+                            # Try JavaScript click if regular click fails
+                            try:
+                                self.driver.execute_script("arguments[0].click();", element)
+                                logger.info("Successfully clicked CSV export option (JavaScript)")
+                                time.sleep(2)
+                                return True
+                            except Exception as js_e:
+                                logger.warning(f"JavaScript click also failed: {js_e}")
+                                continue
+                        except Exception as e:
+                            logger.warning(f"Failed to click CSV export option: {e}")
+                            continue
+                    else:
+                        logger.info(f"CSV export element found but not displayed/enabled: {element.text[:30] if element.text else 'No text'}")
+                        
+            except Exception as e:
+                logger.debug(f"CSV export selector {selector} failed: {e}")
+                continue
+        
+        logger.warning("No CSV export option found in dropdown")
+        return False
     
     def download_csv_from_url(self, url: str, filename_prefix: str) -> Optional[str]:
         """Download CSV from URL."""
@@ -950,6 +1051,40 @@ class LotoBetScraper:
         except Exception as e:
             logger.error(f"Failed to download CSV from URL {url}: {e}")
             return None
+    
+    def wait_for_csv_download(self, timeout: int = 30) -> Optional[str]:
+        """Wait for CSV file to be downloaded and return the file path."""
+        logger.info("Waiting for CSV download to complete...")
+        
+        download_dir = os.path.abspath("output")
+        if not os.path.exists(download_dir):
+            os.makedirs(download_dir, exist_ok=True)
+        
+        start_time = time.time()
+        initial_files = set(os.listdir(download_dir)) if os.path.exists(download_dir) else set()
+        
+        while time.time() - start_time < timeout:
+            try:
+                current_files = set(os.listdir(download_dir)) if os.path.exists(download_dir) else set()
+                new_files = current_files - initial_files
+                
+                for filename in new_files:
+                    if filename.endswith('.csv'):
+                        filepath = os.path.join(download_dir, filename)
+                        # Check if file is still being written (size is stable)
+                        time.sleep(1)
+                        if os.path.exists(filepath) and os.path.getsize(filepath) > 0:
+                            logger.info(f"CSV download completed: {filename}")
+                            return filepath
+                
+                time.sleep(1)
+                
+            except Exception as e:
+                logger.warning(f"Error checking for downloaded files: {e}")
+                time.sleep(1)
+        
+        logger.warning("CSV download timeout - no new CSV file found")
+        return None
     
     def scrape_report_with_enhancements(self, report_info: Dict[str, Any]) -> Optional[ReportData]:
         """Enhanced report scraping with all new features."""
@@ -974,8 +1109,8 @@ class LotoBetScraper:
             # Step 2: Click view button
             view_clicked = self.find_and_click_view_button()
             
-            # Step 3: Look for export button
-            export_url = self.search_for_export_button()
+            # Step 3: Look for export button and download CSV
+            export_result = self.search_for_export_button()
             
             # Step 4: Handle pagination
             report_data = ReportData(
@@ -989,15 +1124,27 @@ class LotoBetScraper:
             # Handle pagination
             self.handle_pagination(report_data)
             
-            # Download CSV if available
+            # Process CSV download results
             csv_files = []
             csv_urls = []
             
-            if export_url:
-                csv_filename = self.download_csv_from_url(export_url, report_name.replace(' ', '_'))
-                if csv_filename:
-                    csv_files.append(csv_filename)
-                    csv_urls.append(export_url)
+            if export_result:
+                if export_result == "csv_downloaded":
+                    # CSV export button was clicked, wait for download
+                    csv_filename = self.wait_for_csv_download()
+                    if csv_filename:
+                        csv_files.append(csv_filename)
+                        csv_urls.append("export_button_clicked")
+                elif export_result.startswith("http"):
+                    # Direct URL download
+                    csv_filename = self.download_csv_from_url(export_result, report_name.replace(' ', '_'))
+                    if csv_filename:
+                        csv_files.append(csv_filename)
+                        csv_urls.append(export_result)
+                elif os.path.exists(export_result):
+                    # Direct file path
+                    csv_files.append(export_result)
+                    csv_urls.append("direct_download")
             
             report_data.csv_files = csv_files
             report_data.csv_urls = csv_urls
@@ -1103,36 +1250,77 @@ class LotoBetScraper:
             return {'headers': [], 'rows': [], 'row_count': 0}
     
     def save_report_data(self, report_data: ReportData, output_dir: str = "output") -> None:
-        """Save extracted report data to files."""
+        """Save the downloaded CSV file with the report name."""
         try:
             os.makedirs(output_dir, exist_ok=True)
             
-            filename_base = f"{report_data.report_id}_{report_data.report_name.replace(' ', '_')}"
+            logger.info(f"Processing report: {report_data.report_name}")
+            logger.info(f"CSV files tracked: {report_data.csv_files}")
             
-            # Save as JSON
-            json_file = os.path.join(output_dir, f"{filename_base}.json")
-            with open(json_file, 'w', encoding='utf-8') as f:
-                json.dump({
-                    'report_id': report_data.report_id,
-                    'report_name': report_data.report_name,
-                    'report_type': report_data.report_type,
-                    'generated_date': report_data.generated_date,
-                    'file_url': report_data.file_url,
-                    'csv_files': report_data.csv_files,
-                    'csv_urls': report_data.csv_urls,
-                    'file_size': report_data.file_size,
-                    'content': report_data.content
-                }, f, indent=2, ensure_ascii=False)
+            # Create the final filename based on the report name
+            report_name_clean = report_data.report_name.replace(' ', '_').replace('/', '_').replace('\\', '_')
+            final_csv_file = os.path.join(output_dir, f"{report_name_clean}.csv")
             
-            # Save tables as CSV if present
-            if report_data.content and report_data.content.get('tables'):
-                for i, table in enumerate(report_data.content['tables']):
-                    if table.get('rows'):
-                        csv_file = os.path.join(output_dir, f"{filename_base}_table_{i+1}.csv")
-                        df = pd.DataFrame(table['rows'], columns=table['headers'])
-                        df.to_csv(csv_file, index=False, encoding='utf-8')
+            # Check if we have a downloaded CSV file
+            if report_data.csv_files:
+                for csv_file_path in report_data.csv_files:
+                    logger.info(f"Processing CSV file: {csv_file_path}")
+                    if os.path.exists(csv_file_path):
+                        logger.info(f"Renaming {csv_file_path} to {final_csv_file}")
+                        
+                        # Copy the downloaded CSV to the final location with the report name
+                        import shutil
+                        shutil.copy2(csv_file_path, final_csv_file)
+                        
+                        logger.info(f"Report CSV saved as: {final_csv_file}")
+                        
+                        # Remove the original downloaded file if it's different from the final file
+                        if csv_file_path != final_csv_file:
+                            try:
+                                os.remove(csv_file_path)
+                                logger.info(f"Removed temporary file: {csv_file_path}")
+                            except Exception as e:
+                                logger.warning(f"Could not remove temporary file {csv_file_path}: {e}")
+                        return  # Successfully processed, exit
+                    else:
+                        logger.warning(f"CSV file not found: {csv_file_path}")
             
-            logger.info(f"Report data saved to {output_dir}/")
+            # If no CSV files were tracked, try to find the most recent CSV file in the output directory
+            logger.info("No CSV files tracked, looking for recent CSV files in output directory")
+            try:
+                existing_files = os.listdir(output_dir)
+                csv_files = [f for f in existing_files if f.endswith('.csv')]
+                logger.info(f"Found CSV files in output directory: {csv_files}")
+                
+                if csv_files:
+                    # Find the most recently modified CSV file
+                    csv_files_with_time = []
+                    for csv_file in csv_files:
+                        file_path = os.path.join(output_dir, csv_file)
+                        if os.path.exists(file_path):
+                            mod_time = os.path.getmtime(file_path)
+                            csv_files_with_time.append((file_path, mod_time))
+                    
+                    if csv_files_with_time:
+                        # Sort by modification time (most recent first)
+                        csv_files_with_time.sort(key=lambda x: x[1], reverse=True)
+                        most_recent_csv = csv_files_with_time[0][0]
+                        
+                        logger.info(f"Most recent CSV file: {most_recent_csv}")
+                        
+                        # Rename the most recent CSV file
+                        if most_recent_csv != final_csv_file:
+                            import shutil
+                            shutil.move(most_recent_csv, final_csv_file)
+                            logger.info(f"Renamed {most_recent_csv} to {final_csv_file}")
+                        else:
+                            logger.info(f"CSV file already has correct name: {final_csv_file}")
+                        return
+                
+            except Exception as e:
+                logger.warning(f"Could not process existing CSV files: {e}")
+            
+            logger.warning(f"No CSV files found for report: {report_data.report_name}")
             
         except Exception as e:
             logger.error(f"Error saving report data: {e}")
@@ -1155,13 +1343,13 @@ class LotoBetScraper:
                 logger.error("Failed to navigate to reports. Exiting.")
                 return
             
-            # Get list of reports
+            # Get list of reports (filtered to target reports only)
             reports = self.get_report_list()
             if not reports:
-                logger.warning("No reports found.")
+                logger.warning("No target reports found.")
                 return
             
-            logger.info(f"Found {len(reports)} reports to scrape")
+            logger.info(f"Found {len(reports)} target reports to scrape: {[r['name'] for r in reports]}")
             
             # Scrape each report
             scraped_data = []
@@ -1176,7 +1364,7 @@ class LotoBetScraper:
                 # Add delay between reports to be respectful
                 time.sleep(2)
             
-            logger.info(f"Scraping completed. Processed {len(scraped_data)} reports successfully.")
+            logger.info(f"Scraping completed. Processed {len(scraped_data)} target reports successfully.")
             
         except Exception as e:
             logger.error(f"Scraping failed: {e}")
